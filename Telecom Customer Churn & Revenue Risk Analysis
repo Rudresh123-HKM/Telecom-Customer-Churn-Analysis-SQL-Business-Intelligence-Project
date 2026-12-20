@@ -1,0 +1,721 @@
+/*
+===========================================================
+QUERY 01: EXECUTIVE CUSTOMER CHURN PERFORMANCE DASHBOARD
+===========================================================
+
+BUSINESS OBJECTIVE:
+Measure overall customer churn, retention performance,
+average monthly billing, and monthly revenue exposure.
+
+SQL TECHNIQUES:
+COUNT | SUM | AVG | FILTER | NULLIF | ROUND
+
+BUSINESS VALUE:
+Provides executive-level KPIs to support customer
+retention planning
+
+
+/*
+===========================================================
+QUERY 02: CONTRACT-BASED CUSTOMER RETENTION ANALYSIS
+===========================================================
+
+BUSINESS OBJECTIVE:
+Identify contract types associated with high churn
+and estimate their monthly billing exposure.
+
+SQL TECHNIQUES:
+GROUP BY | AVG | SUM | FILTER | ORDER BY
+
+BUSINESS VALUE:
+Supports contract optimization and targeted
+customer retention strategies.
+===========================================================
+*/
+
+SELECT
+    contract_type,
+    COUNT(*) AS total_customers,
+    SUM(churn) AS churned_customers,
+    ROUND(
+        AVG(churn::NUMERIC) * 100,
+        2
+    ) AS churn_rate_pct,
+
+    ROUND(
+        AVG(monthly_charges),
+        2
+    ) AS avg_monthly_charges,
+
+    ROUND(
+        SUM(monthly_charges)
+        FILTER (WHERE churn = 1),
+        2
+    ) AS churned_monthly_charge_exposure
+
+FROM telecom_churn_test
+
+GROUP BY contract_type
+
+ORDER BY churn_rate_pct DESC;
+
+/*
+===========================================================
+QUERY 03: CUSTOMER SATISFACTION VS CHURN ANALYSIS
+===========================================================
+
+BUSINESS OBJECTIVE:
+Analyze churn patterns across customer satisfaction
+segments and identify customers with missing feedback.
+
+SQL TECHNIQUES:
+CASE WHEN | GROUP BY | AVG | NULL HANDLING
+
+BUSINESS VALUE:
+Supports customer experience improvement and
+early identification of potentially dissatisfied segments.
+===========================================================
+*/
+
+WITH satisfaction_segments AS (
+
+    SELECT
+        CASE
+            WHEN satisfaction_score IS NULL
+                THEN 'Feedback Missing'
+
+            WHEN satisfaction_score < 3
+                THEN 'Low Satisfaction'
+
+            WHEN satisfaction_score < 4
+                THEN 'Medium Satisfaction'
+
+            ELSE 'High Satisfaction'
+
+        END AS satisfaction_category,
+
+        churn,
+        monthly_charges
+
+    FROM telecom_churn_test
+)
+
+SELECT
+    satisfaction_category,
+    COUNT(*) AS total_customers,
+    SUM(churn) AS churned_customers,
+    ROUND(
+        AVG(churn::NUMERIC) * 100,
+        2
+    ) AS churn_rate_pct,
+
+    ROUND(
+        AVG(monthly_charges),
+        2
+    ) AS avg_monthly_charges
+
+FROM satisfaction_segments
+
+GROUP BY satisfaction_category
+
+ORDER BY churn_rate_pct DESC;
+
+
+/*
+===========================================================
+QUERY 04: SUPPORT TICKET FREQUENCY AND CHURN ANALYSIS
+===========================================================
+
+BUSINESS OBJECTIVE:
+Evaluate customer churn across different levels
+of customer support interaction.
+
+SQL TECHNIQUES:
+CTE | CASE WHEN | GROUP BY | AVG
+
+BUSINESS VALUE:
+Helps identify customer groups experiencing
+potential service-related retention issues.
+===========================================================
+*/
+
+WITH support_segments AS (
+
+    SELECT
+        CASE
+            WHEN num_support_tickets = 0
+                THEN 'No Support Tickets'
+            WHEN num_support_tickets BETWEEN 1 AND 2
+                THEN 'Low Ticket Volume'
+            WHEN num_support_tickets BETWEEN 3 AND 5
+                THEN 'Medium Ticket Volume'
+            ELSE 'High Ticket Volume'
+        END AS support_category,
+        churn,
+        satisfaction_score,
+        monthly_charges
+    FROM telecom_churn_test
+)
+SELECT
+    support_category,
+    COUNT(*) AS total_customers,
+    ROUND(
+        AVG(churn::NUMERIC) * 100,
+        2
+    ) AS churn_rate_pct,
+    ROUND(
+        AVG(satisfaction_score),
+        2
+    ) AS avg_satisfaction_score,
+    ROUND(
+        SUM(monthly_charges)
+        FILTER (WHERE churn = 1),
+        2
+    ) AS churned_monthly_charge_exposure
+
+FROM support_segments
+GROUP BY support_categor
+ORDER BY churn_rate_pct DESC;
+
+
+/*
+===========================================================
+QUERY 05: REGIONAL CHURN AND REVENUE RISK RANKING
+===========================================================
+
+BUSINESS OBJECTIVE:
+Rank telecom regions based on churn performance
+and billing exposure.
+
+SQL TECHNIQUES:
+CTE | RANK | DENSE_RANK | WINDOW FUNCTIONS
+
+BUSINESS VALUE:
+Supports geographically targeted retention
+planning and resource prioritization.
+===========================================================
+*/
+
+WITH regional_metrics AS (
+
+    SELECT
+        region_code,
+        COUNT(*) AS total_customers,
+        ROUND(
+            AVG(churn::NUMERIC) * 100,
+            2
+        ) AS churn_rate_pct,
+        COALESCE(
+            SUM(monthly_charges)
+            FILTER (WHERE churn = 1),
+            0
+        ) AS revenue_exposure
+    FROM telecom_churn_test
+    GROUP BY region_code
+)
+SELECT
+    region_code,
+    total_customers,
+    churn_rate_pct,
+    revenue_exposure,
+    RANK() OVER (
+        ORDER BY churn_rate_pct DESC
+    ) AS churn_risk_rank,
+    DENSE_RANK() OVER (
+        ORDER BY revenue_exposure DESC
+    ) AS revenue_exposure_rank
+FROM regional_metrics
+ORDER BY revenue_exposure_rank;
+
+
+/*
+===========================================================
+QUERY 06: HIGH-VALUE CUSTOMER SEGMENTATION
+===========================================================
+
+BUSINESS OBJECTIVE:
+Segment customers into spending deciles based
+on accumulated historical charges.
+
+SQL TECHNIQUES:
+NTILE | CTE | CASE WHEN | AGGREGATION
+
+BUSINESS VALUE:
+Supports premium customer segmentation and
+focused account management strategies.
+===========================================================
+*/
+
+WITH revenue_ranking AS (
+    SELECT
+        region_code,
+        contract_type,
+        monthly_charges,
+        total_charges,
+        NTILE(10) OVER (
+            ORDER BY total_charges DESC
+        ) AS revenue_decile
+    FROM telecom_churn
+),
+customer_segments AS (
+    SELECT
+        CASE
+            WHEN revenue_decile = 1
+                THEN 'Top Spending Decile'
+            WHEN revenue_decile BETWEEN 2 AND 3
+                THEN 'High Value'
+            WHEN revenue_decile BETWEEN 4 AND 7
+                THEN 'Medium Value'
+            ELSE 'Low Value'
+        END AS customer_segment,
+        monthly_charges,
+        total_charges
+    FROM revenue_ranking
+)
+SELECT
+    customer_segment,
+    COUNT(*) AS total_customers,
+    ROUND(
+        AVG(monthly_charges),
+        2
+    ) AS avg_monthly_charges,
+
+    ROUND(
+        SUM(total_charges),
+        2
+    ) AS total_historical_charges
+FROM customer_segments
+GROUP BY customer_segment
+ORDER BY avg_monthly_charges DESC;
+
+
+/*
+===========================================================
+QUERY 07: PREDICTIVE REVENUE RISK ANALYSIS
+===========================================================
+
+BUSINESS OBJECTIVE:
+Estimate probability-weighted monthly billing
+exposure across customer segments.
+
+SQL TECHNIQUES:
+CTE | SUM | GROUP BY | DENSE_RANK
+
+BUSINESS VALUE:
+Supports financially informed customer
+retention prioritization.
+===========================================================
+*/
+
+WITH revenue_risk AS (
+    SELECT
+        region_code,
+        contract_type,
+        COUNT(*) AS total_customers,
+        ROUND(
+            AVG(churn_probability)::NUMERIC,
+            4
+        ) AS avg_churn_probability,
+        ROUND(
+            SUM(
+                monthly_charges * churn_probability
+            )::NUMERIC,
+            2
+        ) AS expected_monthly_billing_exposure
+    FROM telecom_churn_test
+    GROUP BY
+        region_code,
+        contract_type
+)
+SELECT
+    *,
+    DENSE_RANK() OVER (
+        ORDER BY expected_monthly_billing_exposure DESC
+    ) AS financial_risk_rank
+FROM revenue_risk
+ORDER BY financial_risk_rank;
+
+
+
+/*
+===========================================================
+QUERY 08: REGIONAL PERFORMANCE BENCHMARKING
+===========================================================
+
+BUSINESS OBJECTIVE:
+Identify regions where customer churn and
+average monthly charges exceed company benchmarks.
+
+SQL TECHNIQUES:
+MULTIPLE CTEs | CROSS JOIN | AGGREGATION
+
+BUSINESS VALUE:
+Supports regional performance comparisons and
+data-driven operational prioritization.
+===========================================================
+*/
+
+WITH regional_performance AS (
+    SELECT
+        region_code,
+        COUNT(*) AS total_customers,
+        AVG(churn::NUMERIC) AS regional_churn_rate,
+        AVG(monthly_charges) AS regional_avg_charges
+    FROM telecom_churn_test
+    GROUP BY region_code
+),
+company_benchmark AS (
+    SELECT
+        AVG(churn::NUMERIC) AS company_churn_rate,
+        AVG(monthly_charges) AS company_avg_charges
+    FROM telecom_churn_test
+)
+SELECT
+    r.region_code,
+    r.total_customers,
+    ROUND(
+        r.regional_churn_rate * 100,
+        2
+    ) AS churn_rate_pct,
+    ROUND(
+        r.regional_avg_charges,
+        2
+    ) AS avg_monthly_charges
+FROM regional_performance r
+CROSS JOIN company_benchmark c
+WHERE
+    r.regional_churn_rate > c.company_churn_rate
+    AND
+    r.regional_avg_charges > c.company_avg_charges
+ORDER BY 
+
+
+/*
+===========================================================
+QUERY 09: CUSTOMER DATA QUALITY ASSESSMENT
+===========================================================
+
+BUSINESS OBJECTIVE:
+Identify regions with significant missing
+customer satisfaction information.
+
+SQL TECHNIQUES:
+NULL HANDLING | FILTER | GROUP BY | HAVING
+
+BUSINESS VALUE:
+Improves reporting transparency and
+identifies customer feedback collection gaps.
+===========================================================
+*/
+
+SELECT
+    region_code,
+    COUNT(*) AS total_customers,
+    COUNT(*) FILTER (
+        WHERE satisfaction_score IS NULL
+    ) AS missing_satisfaction_count,
+    ROUND(
+        100.0 * COUNT(*) FILTER (
+            WHERE satisfaction_score IS NULL
+        )
+        / NULLIF(COUNT(*), 0),
+        2
+    ) AS missing_satisfaction_pct
+FROM telecom_churn
+GROUP BY region_code
+HAVING
+    100.0 * COUNT(*) FILTER (
+        WHERE satisfaction_score IS NULL
+    )
+    / NULLIF(COUNT(*)
+
+
+
+    /*
+===========================================================
+QUERY 10: SOURCE VS TEST DATA DISTRIBUTION ANALYSIS
+===========================================================
+
+BUSINESS OBJECTIVE:
+Compare regional customer segments between
+the source dataset and the labeled test dataset.
+
+SQL TECHNIQUES:
+CTE | FULL OUTER JOIN | COALESCE | GROUP BY
+
+BUSINESS VALUE:
+Highlights missing segments and distribution
+differences that may affect analytical conclusions.
+===========================================================
+*/
+
+WITH source_data AS (
+    SELECT
+        region_code,
+        contract_type,
+        COUNT(*) AS source_customers
+    FROM telecom_churn
+    GROUP BY
+        region_code,
+        contract_type
+),
+test_data AS (
+    SELECT
+        region_code,
+        contract_type,
+        COUNT(*) AS test_customers
+    FROM telecom_churn_test
+    GROUP BY
+        region_code,
+        contract_type
+)
+SELECT
+    COALESCE(
+        s.region_code,
+        t.region_code
+    ) AS region_code,
+    COALESCE(
+        s.contract_type,
+        t.contract_type
+    ) AS contract_type,
+    COALESCE(
+        s.source_customers,
+        0
+    ) AS source_customers,
+    COALESCE(
+        t.test_customers,
+        0
+    ) AS test_customers,
+    COALESCE(
+        t.test_customers,
+        0
+    ) - COALESCE(
+        s.source_customers,
+        0
+    ) AS customer_count_difference
+FROM source_data s
+FULL OUTER JOIN test_data t
+    ON s.region_code = t.region_code
+    AND s.contract_type = t.contract_type
+ORDER BY
+    region_code,
+    contract_type;
+
+
+    /*
+===========================================================
+QUERY 11: CHURN PREDICTION PERFORMANCE EVALUATION
+===========================================================
+
+BUSINESS OBJECTIVE:
+Evaluate churn prediction performance using
+accuracy, precision, and recall.
+
+SQL TECHNIQUES:
+CTE | CASE WHEN | FILTER | NULLIF
+
+BUSINESS VALUE:
+Supports validation of predictive analytics
+before using model outputs for retention targeting.
+===========================================================
+*/
+
+WITH predictions AS (
+    SELECT
+        churn,
+        CASE
+            WHEN churn_probability >= 0.50
+                THEN 1
+            ELSE 0
+        END AS predicted_churn
+    FROM telecom_churn_test
+),
+confusion_matrix AS (
+    SELECT
+        COUNT(*) FILTER (
+            WHERE churn = 1
+            AND predicted_churn = 1
+        ) AS true_positive,
+        COUNT(*) FILTER (
+            WHERE churn = 0
+            AND predicted_churn = 0
+        ) AS true_negative,
+        COUNT(*) FILTER (
+            WHERE churn = 0
+            AND predicted_churn = 1
+        ) AS false_positive,
+        COUNT(*) FILTER (
+            WHERE churn = 1
+            AND predicted_churn = 0
+        ) AS false_negative
+    FROM predictions
+)
+SELECT
+    *,
+    ROUND(
+        100.0 * (true_positive + true_negative)
+        / NULLIF(
+            true_positive + true_negative
+            + false_positive + false_negative,
+            0
+        ),
+        2
+    ) AS accuracy_pct,
+    ROUND(
+        100.0 * true_positive
+        / NULLIF(true_positive + false_positive, 0),
+        2
+    ) AS precision_pct,
+    ROUND(
+        100.0 * true_positive
+        / NULLIF(true_positive + false_negative, 0),
+        2
+    ) AS recall_pct
+FROM confusion_matrix;
+
+
+
+/*
+===========================================================
+QUERY 12: HIGH-RISK CUSTOMER TARGETING ANALYSIS
+===========================================================
+
+BUSINESS OBJECTIVE:
+Measure the proportion of actual churners
+captured within the highest predicted-risk decile.
+
+SQL TECHNIQUES:
+NTILE | CTE | FILTER | NULLIF
+
+BUSINESS VALUE:
+Supports evaluation of targeted retention
+campaigns and resource allocation.
+===========================================================
+*/
+
+WITH customer_risk AS (
+    SELECT
+        churn,
+        churn_probability,
+        monthly_charges,
+
+        NTILE(10) OVER (
+            ORDER BY churn_probability DESC
+        ) AS risk_decile
+
+    FROM telecom_churn_test
+),
+campaign_analysis AS (
+    SELECT
+        COUNT(*) AS total_customers,
+        SUM(churn) AS total_churners,
+        COUNT(*) FILTER (
+            WHERE risk_decile = 1
+        ) AS targeted_customers,
+        COUNT(*) FILTER (
+            WHERE risk_decile = 1
+            AND churn = 1
+        ) AS captured_churners
+    FROM customer_risk
+)
+SELECT
+    total_customers,
+    targeted_customers,
+    total_churners,
+    captured_churners,
+    ROUND(
+        100.0 * captured_churners
+        / NULLIF(total_churners, 0),
+        2
+    ) AS churn_capture_rate_pct
+FROM campaign_analysis;
+
+
+/*
+===========================================================
+QUERY 13: MONTHLY CUSTOMER ACQUISITION GROWTH
+===========================================================
+
+BUSINESS OBJECTIVE:
+Analyze monthly customer signups and identify
+month-over-month acquisition growth or decline.
+
+BUSINESS VALUE:
+Supports customer acquisition monitoring
+and historical growth analysis.
+===========================================================
+*/
+
+WITH monthly_signups AS (
+    SELECT
+        DATE_TRUNC(
+            'month',
+            signup_date
+        )::DATE AS signup_month,
+        COUNT(*) AS new_customers
+    FROM telecom_churn
+    GROUP BY 1
+),
+growth_metrics AS (
+    SELECT
+        signup_month,
+        new_customers,
+        LAG(new_customers) OVER (
+            ORDER BY signup_month
+        ) AS previous_month_customers
+    FROM monthly_signups
+)
+SELECT
+    signup_month,
+    new_customers,
+    previous_month_customers,
+    ROUND(
+        100.0 *
+        (new_customers - previous_month_customers)
+        / NULLIF(previous_month_customers, 0),
+        2
+    ) AS monthly_growth_pct
+FROM growth_metrics
+ORDER BY signup_month;
+
+
+/*
+===========================================================
+QUERY 14: ABOVE-AVERAGE REGIONAL CHURN SEGMENTS
+===========================================================
+
+BUSINESS OBJECTIVE:
+Identify contract segments with churn rates
+above the overall average of their region.
+
+SQL TECHNIQUES:
+CORRELATED SUBQUERY | GROUP BY | HAVING
+
+BUSINESS VALUE:
+Detects underperforming segments within
+individual regional markets.
+===========================================================
+*/
+
+SELECT
+    t.region_code,
+    t.contract_type,
+    COUNT(*) AS total_customers,
+    ROUND(
+        AVG(t.churn::NUMERIC) * 100,
+        2
+    ) AS segment_churn_rate_pct
+FROM telecom_churn_test t
+GROUP BY
+    t.region_code,
+    t.contract_type
+HAVING
+    AVG(t.churn::NUMERIC) > (
+        SELECT
+            AVG(r.churn::NUMERIC)
+        FROM telecom_churn_test r
+        WHERE
+            r.region_code = t.region_code
+    )
+ORDER BY
+    segment_churn_rate_pct DESC;
